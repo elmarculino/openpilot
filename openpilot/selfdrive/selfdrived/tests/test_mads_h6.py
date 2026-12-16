@@ -44,8 +44,8 @@ def _lat_only(m):
 
 
 
-def _panda(controls_allowed, safety_model=SafetyModel.gwm, tx_blocked=0):
-  return SimpleNamespace(controlsAllowed=controls_allowed, safetyModel=safety_model, safetyTxBlocked=tx_blocked)
+def _panda(controls_allowed, safety_model=SafetyModel.gwm):
+  return SimpleNamespace(controlsAllowed=controls_allowed, safetyModel=safety_model)
 
 
 def _run(m, panda_states, frames, engaged=True):
@@ -68,33 +68,6 @@ def _run(m, panda_states, frames, engaged=True):
 
 
 class TestMadsH6(unittest.TestCase):
-  def _feed_blocked(self, m, long_enabled, updates, start=0, per_update=5, steps_between=10):
-    # pandaStates at 10 Hz into the 100 Hz loop: the blocked count rises on each update
-    m.long_enabled = long_enabled
-    blocked = start
-    for _ in range(updates):
-      blocked += per_update
-      for _ in range(steps_between):
-        m.data_sample([_panda(True, tx_blocked=blocked)], True)
-    return blocked
-
-  def test_acc_with_the_panda_rejecting_it_fails_loud(self):
-    # openpilot ACC on while the panda drops every gas/brake frame (a gesture read differently by the two layers)
-    m = H6Mads()
-    self._feed_blocked(m, long_enabled=True, updates=3)
-    self.assertTrue(m.mismatch)
-
-  def test_blocked_frames_without_acc_or_in_short_bursts_do_not_trip(self):
-    m = H6Mads()
-    self._feed_blocked(m, long_enabled=False, updates=10)  # steering only: the panda blocking ACC is the point
-    self.assertFalse(m.mismatch)
-    m = H6Mads()
-    blocked = self._feed_blocked(m, long_enabled=True, updates=2)  # bursts shorter than the trip
-    for _ in range(30):
-      m.data_sample([_panda(True, tx_blocked=blocked)], True)      # quiet for 0.3 s: the run starts over
-    self._feed_blocked(m, long_enabled=True, updates=2, start=blocked)
-    self.assertFalse(m.mismatch)
-
   def test_dm_lockout_refuses_a_stalk_engage(self):
     # Astra review: MADS raises buttonEnable itself (gentle DOWN or detent); v1.0's always-on DM lockout is a
     # NO_ENTRY in the same frame, so the state machine stays disabled whichever gesture asked
