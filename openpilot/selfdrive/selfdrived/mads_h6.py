@@ -16,6 +16,11 @@ IGNORED_SAFETY_MODES = (SafetyModel.silent, SafetyModel.noOutput)
 # pandaStates publishes at 10 Hz against a 100 Hz control loop, so sm['pandaStates'] can still hold a
 # pre-arm sample for ~10 frames after MADS engages. 50 frames (0.5 s) clears that skew with margin.
 MISMATCH_FRAMES = int(0.5 / DT_CTRL)
+# ACC on in openpilot while the panda keeps rejecting TX: pandaStates (10 Hz) reporting new blocked frames this many
+# times in a row, none more than TX_BLOCKED_GAP apart. The 1-2 frames in flight when the brake is pressed land while
+# MADS has already dropped ACC, so they never count.
+TX_BLOCKED_TRIP = 3
+TX_BLOCKED_GAP = int(0.15 / DT_CTRL)
 
 # Why longitudinal is overridden, for the log. The event raised for it is `gasPressedOverride`,
 # reused for its ET.OVERRIDE_LONGITUDINAL and empty AlertSize.none alert -- so without this a
@@ -42,12 +47,17 @@ class H6Mads:
     self.mismatch_counter = 0
     self.mismatch = False
     self.override_source = OVERRIDE_NONE
+    self.tx_blocked_last = 0
+    self.tx_blocked_updates = 0
+    self.tx_blocked_idle = 0
 
   def reset(self) -> None:
     self.long_enabled = False
     self.mismatch_counter = 0
     self.mismatch = False
     self.override_source = OVERRIDE_NONE
+    self.tx_blocked_updates = 0
+    self.tx_blocked_idle = 0
 
   def data_sample(self, panda_states, engaged: bool) -> None:
     """Flag a MADS engagement the panda is not backing.
@@ -58,12 +68,27 @@ class H6Mads:
     openpilot held `enabled` for 1.4 s while the panda sat at controls_allowed=0 and rejected every
     TX, too short to reach 200 frames, so no alert and no event were ever raised. Trip at 0.5 s.
     """
+    pandas = [ps for ps in panda_states if ps.safetyModel not in IGNORED_SAFETY_MODES]
+    blocked = sum(ps.safetyTxBlocked for ps in pandas)
+    new_blocked, self.tx_blocked_last = blocked > self.tx_blocked_last, blocked
+
     if not engaged:
       self.mismatch_counter = 0
       self.mismatch = False
       return
 
-    allowed = [ps.controlsAllowed for ps in panda_states if ps.safetyModel not in IGNORED_SAFETY_MODES]
+    # The panda authorizes ACC itself (opendbc gwm.h gwm_long_blocked) from the stalk frames it sees in order; a card
+    # step that drains several of them can still read a gesture differently. Openpilot then believes ACC is on while
+    # every gas and brake command is dropped: fail loud instead of silently (Terra / Astra reviews).
+    if self.long_enabled and new_blocked:
+      self.tx_blocked_updates += 1
+      self.tx_blocked_idle = 0
+    else:
+      self.tx_blocked_idle += 1
+      if self.tx_blocked_idle > TX_BLOCKED_GAP:
+        self.tx_blocked_updates = 0
+
+    allowed = [ps.controlsAllowed for ps in pandas]
     # an empty list means every panda is silent/noOutput: nothing is expected to allow controls
     if allowed and not any(allowed):
       self.mismatch_counter += 1
@@ -74,6 +99,9 @@ class H6Mads:
       # latched until disengage: the event is IMMEDIATE_DISABLE, so that follows within a frame
       self.mismatch = True
       cloudlog.error("mads_h6: engaged with no panda allowing controls, disengaging")
+    if self.tx_blocked_updates >= TX_BLOCKED_TRIP and not self.mismatch:
+      self.mismatch = True
+      cloudlog.error("mads_h6: ACC on with the panda rejecting its commands, disengaging")
 
   def update(self, *, engaged: bool, user_brake: bool, lkas_tap: bool, acc_enable: bool,
              brake_held: bool = False) -> tuple[bool, bool]:
