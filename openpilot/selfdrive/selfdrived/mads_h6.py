@@ -87,7 +87,8 @@ class H6Mads:
 
     `user_brake` is selfdrived's brake *event* (an edge, or held while moving); `brake_held` is the pedal itself.
     ACC never arms with the pedal down: a held brake at a stop is not a `user_brake`, so the detent could arm ACC
-    on a stopped car with the foot on the brake, and it pulled away on release (full review 2026-11-22).
+    on a stopped car with the foot on the brake, and it pulled away on release (full review 2026-11-22). carstate
+    now fires no detent below 0.5 m/s either; this stays as the rule's own guard.
 
     Nothing here disengages: off is stalk UP only. The old gentle-DOWN toggle-off took 1, 2 or 3
     presses depending on a hidden brake latch, so "DOWN to turn off" only worked some of the time.
@@ -103,7 +104,7 @@ class H6Mads:
       # are on, and is a no-op when already lat-only
       want_enable = not engaged
       self.long_enabled = False
-      # with the pedal still down (held at a stop too) the brake is the honest cause; once it is up, the gesture is
+      # with the pedal still down the brake is the honest cause; once it is up, the gesture is
       self.override_source = OVERRIDE_BRAKE if (user_brake or brake_held) else OVERRIDE_LATERAL_ONLY
 
     if acc_enable:
