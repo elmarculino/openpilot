@@ -6,9 +6,14 @@ Driver rules (one gesture, one meaning, no hidden state):
   gentle DOWN     -> steering only. Drops ACC if it was on. Never disengages.
   brake / regen   -> drops ACC, keeps steering.
 """
+import openpilot.cereal.messaging as messaging
 from opendbc.car.structs import car
+from openpilot.cereal import log
 from openpilot.common.realtime import DT_CTRL
 from openpilot.common.swaglog import cloudlog
+
+EventName = log.OnroadEvent.EventName
+ButtonType = car.CarState.ButtonEvent.Type
 
 SafetyModel = car.CarParams.SafetyModel
 IGNORED_SAFETY_MODES = (SafetyModel.silent, SafetyModel.noOutput)
@@ -116,3 +121,50 @@ class H6Mads:
     if not override_long:
       self.override_source = OVERRIDE_NONE
     return want_enable, override_long
+
+
+class MadsSelfdrived:
+  """selfdrived's side of MADS-lite: its events, its madsState log and its reset, so selfdrived.py keeps three calls.
+  H6Mads stays the pure rules."""
+
+  def __init__(self, pm=None) -> None:
+    self.mads = H6Mads()
+    # madsState is only ever sent on MADS-lite cars, so it gets its own publisher: no socket claimed elsewhere
+    self.pm = pm if pm is not None else messaging.PubMaster(['madsState'])
+
+  def add_events(self, events, CS, panda_states, enabled: bool, user_gas: bool, user_brake: bool) -> None:
+    """In place of upstream's "disable on a pedal" (brake/regen cancel ACC only, the stalk UP drops both)."""
+    # MADS-lite arms the panda off a stalk gesture the panda edge-detects itself, so the two layers can disagree from
+    # the first engaged frame. Upstream's counter needs 2 s; this one trips at 0.5 s (see H6Mads.data_sample).
+    self.mads.data_sample(panda_states, enabled)
+    if self.mads.mismatch:
+      events.add(EventName.controlsMismatch)
+    if user_gas:
+      events.add(EventName.pedalPressed)
+    lkas_tap = any(be.type == ButtonType.lkas and be.pressed for be in CS.buttonEvents)
+    # off is stalk UP only (buttonCancel from the car events); MADS never cancels on its own
+    want_enable, override_long = self.mads.update(engaged=enabled, user_brake=user_brake, lkas_tap=lkas_tap,
+                                                  acc_enable=CS.buttonEnable, brake_held=CS.brakePressed)
+    if want_enable:
+      events.add(EventName.buttonEnable)
+    if override_long:
+      # Reused for a brake-held override: this event carries ET.OVERRIDE_LONGITUDINAL with an empty AlertSize.none
+      # alert, so nothing about the gas pedal is shown. A dedicated event would burn an EventName ordinal that
+      # upstream will reuse. `madsState.overrideSource` carries the real cause so a route does not read as
+      # "gas pressed" with a foot on the brake -- see opendbc/car/gwm/README.md item 7.
+      events.add(EventName.gasPressedOverride)
+
+  def end_frame(self, enabled: bool) -> None:
+    """After selfdriveState: log madsState every frame (a continuous trace), then reset when disengaged. After the
+    publish, not before: `controlsMismatch` is ET.IMMEDIATE_DISABLE, so the frame `data_sample` latches `mismatch` is
+    the same frame `enabled` goes false; resetting first cleared both fields before they were ever logged (PR #2)."""
+    msg = messaging.new_message('madsState')
+    msg.valid = True
+    ms = msg.madsState
+    ms.longEnabled = self.mads.long_enabled
+    ms.overrideSource = self.mads.override_source
+    ms.mismatch = self.mads.mismatch
+    ms.mismatchFrames = min(self.mads.mismatch_counter, 0xFFFF)
+    self.pm.send('madsState', msg)
+    if not enabled:
+      self.mads.reset()

@@ -22,7 +22,7 @@ from openpilot.selfdrive.selfdrived.events import Events, ET
 from openpilot.selfdrive.selfdrived.helpers import ExcessiveActuationCheck
 from openpilot.selfdrive.selfdrived.state import StateMachine
 from openpilot.selfdrive.selfdrived.alertmanager import AlertManager, set_offroad_alert
-from openpilot.selfdrive.selfdrived.mads_h6 import H6Mads, uses_h6_mads
+from openpilot.selfdrive.selfdrived.mads_h6 import MadsSelfdrived, uses_h6_mads
 from openpilot.selfdrive.selfdrived.gwm_alert_sound import gwm_alert_sound
 
 from openpilot.common.version import get_build_metadata
@@ -74,12 +74,7 @@ class SelfdriveD:
     self.big_model_ready_t = 0.
 
     # Setup sockets
-    # madsState is only ever sent on MADS-lite cars, so do not claim the socket elsewhere --
-    # services.py declares it at 100 Hz and an always-idle publisher would misreport that.
-    pubs = ['selfdriveState', 'onroadEvents']
-    if uses_h6_mads(self.CP):
-      pubs.append('madsState')
-    self.pm = messaging.PubMaster(pubs)
+    self.pm = messaging.PubMaster(['selfdriveState', 'onroadEvents'])
 
     self.gps_location_service = get_gps_location_service(self.params)
     self.gps_packets = [self.gps_location_service]
@@ -140,7 +135,7 @@ class SelfdriveD:
     self.dm_uncertain_alerted = False
     self.state_machine = StateMachine()
     self.rk = Ratekeeper(100, print_delay_threshold=None)
-    self.mads = H6Mads() if uses_h6_mads(self.CP) else None
+    self.mads = MadsSelfdrived() if uses_h6_mads(self.CP) else None
 
     # Determine startup event
     self.startup_event = EventName.startup if build_metadata.openpilot.comma_remote and build_metadata.tested_channel else EventName.startupMaster
@@ -267,32 +262,7 @@ class SelfdriveD:
                    (CS.regenBraking and (not self.CS_prev.regenBraking or not CS.standstill))
       user_gas = CS.gasPressed and not self.CS_prev.gasPressed and self.disengage_on_accelerator
       if self.mads is not None:
-        # MADS-lite arms the panda off a stalk gesture the panda edge-detects itself, so the two
-        # layers can disagree from the first engaged frame. Upstream's counter needs 2 s; this one
-        # trips at 0.5 s (see H6Mads.data_sample).
-        self.mads.data_sample(self.sm['pandaStates'], self.enabled)
-        if self.mads.mismatch:
-          self.events.add(EventName.controlsMismatch)
-        if user_gas:
-          self.events.add(EventName.pedalPressed)
-        lkas_tap = any(be.type == ButtonType.lkas and be.pressed for be in CS.buttonEvents)
-        # off is stalk UP only (buttonCancel from the car events); MADS never cancels on its own
-        want_enable, override_long = self.mads.update(
-          engaged=self.enabled,
-          user_brake=user_brake,
-          lkas_tap=lkas_tap,
-          acc_enable=CS.buttonEnable,
-          brake_held=CS.brakePressed,
-        )
-        if want_enable:
-          self.events.add(EventName.buttonEnable)
-        if override_long:
-          # Reused for a brake-held override: this event carries ET.OVERRIDE_LONGITUDINAL with an
-          # empty AlertSize.none alert, so nothing about the gas pedal is shown. A dedicated event
-          # would burn an EventName ordinal that upstream will reuse. `madsState.overrideSource`
-          # carries the real cause so a route does not read as "gas pressed" with a foot on
-          # the brake -- see opendbc/car/gwm/README.md item 7.
-          self.events.add(EventName.gasPressedOverride)
+        self.mads.add_events(self.events, CS, self.sm['pandaStates'], self.enabled, user_gas, user_brake)
       elif user_gas or user_brake:
         self.events.add(EventName.pedalPressed)
 
@@ -598,18 +568,6 @@ class SelfdriveD:
 
     self.pm.send('selfdriveState', ss_msg)
 
-    # MADS-lite debug. Sent unconditionally on H6 so the trace is continuous; `overrideSource` is
-    # the field that disambiguates the reused `gasPressedOverride` event (README item 7).
-    if self.mads is not None:
-      mads_msg = messaging.new_message('madsState')
-      mads_msg.valid = True
-      ms = mads_msg.madsState
-      ms.longEnabled = self.mads.long_enabled
-      ms.overrideSource = self.mads.override_source
-      ms.mismatch = self.mads.mismatch
-      ms.mismatchFrames = min(self.mads.mismatch_counter, 0xFFFF)
-      self.pm.send('madsState', mads_msg)
-
     # onroadEvents - logged every second or on change
     if (self.sm.frame % int(1. / DT_CTRL) == 0) or (self.events.names != self.events_prev):
       ce_send = messaging.new_message('onroadEvents', len(self.events))
@@ -627,13 +585,8 @@ class SelfdriveD:
 
     self.publish_selfdriveState(CS)
 
-    # After the publish, not before: `controlsMismatch` is ET.IMMEDIATE_DISABLE, so the frame
-    # `data_sample` latches `mismatch` is the same frame `enabled` goes false. Resetting first
-    # cleared both fields before they were ever logged -- a route showed mismatchFrames climb to
-    # MISMATCH_FRAMES - 1 and then drop to 0, with `mismatch` never true (PR #2 review). The next
-    # frame's update_events still sees a clean slate, which is all the state machine needs.
-    if self.mads is not None and not self.enabled:
-      self.mads.reset()
+    if self.mads is not None:
+      self.mads.end_frame(self.enabled)
 
     self.CS_prev = CS
 

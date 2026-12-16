@@ -1,13 +1,15 @@
-import unittest
 from types import SimpleNamespace
 
 from opendbc.car.structs import car
+from openpilot.common.test import OpenpilotTestCase
 from openpilot.cereal import custom, log
 from openpilot.common.realtime import DT_CTRL
 from openpilot.selfdrive.selfdrived.events import Events, EventName
 from openpilot.selfdrive.selfdrived.state import StateMachine
 from openpilot.selfdrive.selfdrived.mads_h6 import (
+  ButtonType,
   H6Mads,
+  MadsSelfdrived,
   MISMATCH_FRAMES,
   OVERRIDE_BRAKE,
   OVERRIDE_LATERAL_ONLY,
@@ -67,7 +69,52 @@ def _run(m, panda_states, frames, engaged=True):
 # the log said "gas pressed" with a foot on the brake. madsState.overrideSource carries the cause.
 
 
-class TestMadsH6(unittest.TestCase):
+class _Pm:
+  def __init__(self):
+    self.sent = []
+
+  def send(self, name, msg):
+    self.sent.append((name, msg))
+
+
+class TestMadsSelfdrived(OpenpilotTestCase):
+  """selfdrived's three calls into MADS-lite (events, madsState, reset), moved out of selfdrived.py unchanged."""
+
+  def _events(self, m, CS=None, panda_allows=True, enabled=True, user_gas=False, user_brake=False):
+    events = Events()
+    m.add_events(events, CS or car.CarState(), [_panda(panda_allows)], enabled, user_gas, user_brake)
+    return events.names
+
+  def test_events(self):
+    m = MadsSelfdrived(pm=_Pm())
+    self.assertTrue(EventName.pedalPressed in self._events(m, user_gas=True))
+    CS = car.CarState(buttonEnable=True)
+    self.assertTrue(EventName.buttonEnable in self._events(m, CS, enabled=False))  # detent: steering + ACC
+    self.assertTrue(EventName.gasPressedOverride in self._events(m, user_brake=True))  # brake: ACC off, steering kept
+    m = MadsSelfdrived(pm=_Pm())
+    tap = car.CarState(buttonEvents=[car.CarState.ButtonEvent(type=ButtonType.lkas, pressed=True)])
+    self.assertEqual([EventName.buttonEnable, EventName.gasPressedOverride], self._events(m, tap, enabled=False))
+    m = MadsSelfdrived(pm=_Pm())
+    for _ in range(MISMATCH_FRAMES):
+      names = self._events(m, panda_allows=False)
+    self.assertTrue(EventName.controlsMismatch in names)
+
+  def test_end_frame_logs_then_resets_when_disengaged(self):
+    pm = _Pm()
+    m = MadsSelfdrived(pm=pm)
+    for _ in range(MISMATCH_FRAMES):
+      self._events(m, panda_allows=False)
+    m.end_frame(enabled=False)
+    name, msg = pm.sent[-1]
+    self.assertEqual('madsState', name)
+    self.assertTrue(msg.madsState.mismatch)  # logged before the reset clears it
+    self.assertFalse(m.mads.mismatch)
+    m.mads.long_enabled = True
+    m.end_frame(enabled=True)
+    self.assertTrue(pm.sent[-1][1].madsState.longEnabled and m.mads.long_enabled)
+
+
+class TestMadsH6(OpenpilotTestCase):
   def test_dm_lockout_refuses_a_stalk_engage(self):
     # Astra review: MADS raises buttonEnable itself (gentle DOWN or detent); v1.0's always-on DM lockout is a
     # NO_ENTRY in the same frame, so the state machine stays disabled whichever gesture asked
@@ -373,7 +420,3 @@ class TestMadsH6(unittest.TestCase):
     _, override = m.update(engaged=True, user_brake=False, lkas_tap=False, acc_enable=False)  # pedal released
     assert override
     assert not m.long_enabled
-
-
-if __name__ == '__main__':
-  unittest.main()

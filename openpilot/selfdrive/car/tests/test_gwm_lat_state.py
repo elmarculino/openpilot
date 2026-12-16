@@ -1,4 +1,4 @@
-import unittest
+from openpilot.common.test import OpenpilotTestCase
 from openpilot.cereal import custom, log
 from openpilot.selfdrive.car.gwm_lat_state import (
   REASONS,
@@ -18,7 +18,7 @@ def _reason(enabled=True, lat_active=True, standstill=False, override_active=Fal
                           override_active=override_active, a_rx=a_rx, return_wait=return_wait)
 
 
-class TestGwmLatState(unittest.TestCase):
+class TestGwmLatState(OpenpilotTestCase):
   def test_reasons_match_the_log_schema(self):
     # card assigns these strings straight into the capnp enum; a mismatch raises on the car mid-drive
     assert list(REASONS) == [str(e) for e in custom.GwmLatState.Reason.schema.enumerants]
@@ -58,7 +58,3 @@ class TestGwmLatState(unittest.TestCase):
       assert str(back.gwmLatState.reason) == REASON_EPS_NOT_OBEYING
       assert back.gwmLatState.aRx == 2
       assert back.gwmLatState.angleErrorDeg == 3.25
-
-
-if __name__ == '__main__':
-  unittest.main()

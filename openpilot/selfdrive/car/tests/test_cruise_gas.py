@@ -1,35 +1,9 @@
-import unittest
 """Set the max speed with the gas pedal (GWM, openpilot long): release the pedal above the set speed and
-the set speed becomes the speed you released at, rounded to the nearest 5 km/h (the GWM camera grid). Drives VCruiseHelper the way card.py does."""
-from opendbc.car.structs import car
-from openpilot.common.constants import CV
-from openpilot.selfdrive.car.cruise import VCruiseHelper, GAS_SET_SPEED_MARGIN, V_CRUISE_INITIAL, V_CRUISE_MAX, V_CRUISE_MIN
-
-ButtonEvent = car.CarState.ButtonEvent
-ButtonType = car.CarState.ButtonEvent.Type
-
-
-def _cp(brand="gwm", pcm_cruise=False):
-  return car.CarParams(brand=brand, pcmCruise=pcm_cruise)
-
-
-class CardSim:
-  def __init__(self, CP):
-    self.h = VCruiseHelper(CP)
-    self.enabled_prev = False
-    self.long_prev = False
-    self.CS_prev = car.CarState()
-
-  def step(self, kph, enabled, long_active, gas=False, n=1, buttons=()):
-    for _ in range(n):
-      CS = car.CarState(vEgo=kph * CV.KPH_TO_MS, gasPressed=gas, cruiseState={"available": True})
-      CS.buttonEvents = [ButtonEvent(type=t, pressed=p) for t, p in buttons]
-      self.h.update_v_cruise(CS, enabled, is_metric=True)
-      self.h.update_gas_set_speed(CS, enabled, long_active, self.long_prev)
-      if self.h.should_initialize(CS, enabled, self.enabled_prev, long_active, self.long_prev):
-        self.h.initialize_v_cruise(self.CS_prev, V_CRUISE_INITIAL)
-      self.enabled_prev, self.long_prev, self.CS_prev = enabled, long_active, CS
-    return self.h.v_cruise_kph
+the set speed becomes the speed you released at, rounded to the nearest 5 km/h (the GWM camera grid). Drives the GWM set-speed helper the way card.py does."""
+from openpilot.common.test import OpenpilotTestCase
+from openpilot.selfdrive.car.cruise import VCruiseHelper, V_CRUISE_MAX, V_CRUISE_MIN
+from openpilot.selfdrive.car.gwm_cruise import GAS_SET_SPEED_MARGIN
+from openpilot.selfdrive.car.tests.gwm_cruise_sim import ButtonType, CardSim, make_cp
 
 
 def _engaged_at(sim, kph):
@@ -42,16 +16,6 @@ def _press_gas(sim, kph):
   return sim.step(kph, True, False, gas=True, n=50)
 
 
-
-
-
-
-
-
-
-
-
-
 def _wheel_down(sim, kph):
   # one wheel click: carstate stretches it into a 54-frame long press (one 5 km/h step)
   sim.step(kph, True, True, buttons=[(ButtonType.decelCruise, True)])
@@ -59,9 +23,9 @@ def _wheel_down(sim, kph):
   return sim.step(kph, True, True, buttons=[(ButtonType.decelCruise, False)])
 
 
-class TestCruiseGas(unittest.TestCase):
+class TestCruiseGas(OpenpilotTestCase):
   def test_release_above_set_speed_raises_it(self):
-    sim = CardSim(_cp())
+    sim = CardSim(make_cp())
     assert _engaged_at(sim, 80) == 80
     _press_gas(sim, 97.4)
     assert sim.step(97.4, True, False) == 95  # pedal up: nearest 5 (the camera's set-speed grid)
@@ -69,24 +33,24 @@ class TestCruiseGas(unittest.TestCase):
 
   def test_release_lands_on_the_camera_grid(self):
     for v_release, v_set in ((83, 85), (88, 90), (91.4, 90), (103, 105)):
-      sim = CardSim(_cp())
+      sim = CardSim(make_cp())
       _engaged_at(sim, 80)
       _press_gas(sim, v_release)
       assert sim.step(v_release, True, False) == v_set, v_release
 
   def test_set_speed_unchanged_while_the_pedal_is_down(self):
-    sim = CardSim(_cp())
+    sim = CardSim(make_cp())
     _engaged_at(sim, 80)
     assert _press_gas(sim, 110) == 80
 
   def test_small_overshoot_keeps_the_set_speed(self):
-    sim = CardSim(_cp())
+    sim = CardSim(make_cp())
     _engaged_at(sim, 80)
     _press_gas(sim, 80 + GAS_SET_SPEED_MARGIN)
     assert sim.step(80 + GAS_SET_SPEED_MARGIN, True, False) == 80
 
   def test_never_lowers_the_set_speed(self):
-    sim = CardSim(_cp())
+    sim = CardSim(make_cp())
     _engaged_at(sim, 100)
     sim.step(100, True, True, buttons=[(ButtonType.accelCruise, True)])
     sim.step(100, True, True, buttons=[(ButtonType.accelCruise, False)])
@@ -94,28 +58,28 @@ class TestCruiseGas(unittest.TestCase):
     assert sim.step(60, True, False) == 101
 
   def test_clipped_to_max(self):
-    sim = CardSim(_cp())
+    sim = CardSim(make_cp())
     _engaged_at(sim, 120)
     _press_gas(sim, 170)
     assert sim.step(170, True, False) == V_CRUISE_MAX
 
   def test_gas_in_lat_only_does_nothing(self):
     # MADS lat-only: no ACC to override, the set speed waits for the detent
-    sim = CardSim(_cp())
+    sim = CardSim(make_cp())
     _engaged_at(sim, 80)
     sim.step(80, True, False, n=50)  # brake: ACC off, lateral stays
     sim.step(110, True, False, gas=True, n=50)
     assert sim.step(110, True, False) == 80
 
   def test_disengage_on_the_gas_does_nothing(self):
-    sim = CardSim(_cp())
+    sim = CardSim(make_cp())
     _engaged_at(sim, 80)
     _press_gas(sim, 110)
     sim.step(110, False, False, gas=True)
     assert sim.step(110, False, False) == 80
 
   def test_other_brands_unchanged(self):
-    sim = CardSim(_cp(brand="toyota"))
+    sim = CardSim(make_cp(brand="toyota"))
     _engaged_at(sim, 80)
     _press_gas(sim, 110)
     assert sim.step(110, True, False) == 80
@@ -123,7 +87,7 @@ class TestCruiseGas(unittest.TestCase):
   def test_long_press_release_does_not_eat_the_other_buttons_step(self):
     # GWM MK4 stretches each wheel click into a 54-frame long press. UP then DOWN: the UP press ends on the same frame
     # the DOWN press reaches CRUISE_LONG_PRESS; both steps must apply (was: the release returned early, DOWN lost).
-    sim = CardSim(_cp())
+    sim = CardSim(make_cp())
     assert _engaged_at(sim, 60) == 60
     sim.step(60, True, True, buttons=((ButtonType.accelCruise, True),))
     sim.step(60, True, True, n=3)
@@ -134,28 +98,28 @@ class TestCruiseGas(unittest.TestCase):
 
   def test_engage_under_30_sets_the_camera_floor(self):
     # routes 1f7/1f9: engaging at 14 km/h set 20 while the camera and the cluster showed 30
-    sim = CardSim(_cp())
+    sim = CardSim(make_cp())
     assert _engaged_at(sim, 14) == 30
 
   def test_wheel_down_stops_at_the_camera_floor(self):
-    sim = CardSim(_cp())
+    sim = CardSim(make_cp())
     assert _engaged_at(sim, 35) == 35
     assert _wheel_down(sim, 35) == 30
     assert _wheel_down(sim, 35) == 30
 
   def test_other_brands_keep_the_upstream_floor(self):
-    sim = CardSim(_cp(brand="toyota"))
+    sim = CardSim(make_cp(brand="toyota"))
     assert _engaged_at(sim, 50) == 50
     for _ in range(10):
       _wheel_down(sim, 50)
     assert sim.h.v_cruise_kph == V_CRUISE_MIN
 
   def test_mk3_stock_cruise_keeps_the_upstream_floor(self):
-    assert VCruiseHelper(_cp(pcm_cruise=True)).v_cruise_min == V_CRUISE_MIN
+    assert VCruiseHelper(make_cp(pcm_cruise=True)).v_cruise_min == V_CRUISE_MIN
 
   def test_wheel_up_on_the_engage_frame_is_not_a_resume(self):
     # Neon S2: the camera engages at the current speed; resuming the last session's 100 split them
-    sim = CardSim(_cp())
+    sim = CardSim(make_cp())
     _engaged_at(sim, 100)
     sim.step(40, False, False, n=5)
     sim.step(40, False, False, buttons=[(ButtonType.accelCruise, True)])
@@ -163,7 +127,7 @@ class TestCruiseGas(unittest.TestCase):
 
   def test_wheel_step_in_flight_at_the_detent_does_not_move_the_new_set_speed(self):
     # Neon S2: lat-only scroll, detent 0.1 s later; the long press crossing after the engage stepped 50 -> 45
-    sim = CardSim(_cp())
+    sim = CardSim(make_cp())
     sim.step(50, True, False, n=5)
     sim.step(50, True, False, buttons=[(ButtonType.decelCruise, True)])
     sim.step(50, True, False, n=10)
@@ -173,11 +137,8 @@ class TestCruiseGas(unittest.TestCase):
 
   def test_wheel_down_on_the_gas_steps_down_like_the_camera(self):
     # Neon S3: upstream's SET/- on the gas jumps to vEgo (73); the camera steps 60 -> 55
-    sim = CardSim(_cp())
+    sim = CardSim(make_cp())
     _engaged_at(sim, 60)
     sim.step(73, True, True, gas=True, buttons=[(ButtonType.decelCruise, True)])
     assert sim.step(73, True, False, gas=True, n=53) == 55
 
-
-if __name__ == '__main__':
-  unittest.main()

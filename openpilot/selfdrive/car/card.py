@@ -20,7 +20,8 @@ from opendbc.car.fw_versions import ObdCallback
 from opendbc.car.car_helpers import get_car, interfaces
 from opendbc.car.interfaces import CarInterfaceBase, RadarInterfaceBase
 from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
-from openpilot.selfdrive.car.cruise import VCruiseHelper
+
+from openpilot.selfdrive.car.gwm_cruise import v_cruise_helper
 from opendbc.car.gwm.carcontroller import CarController as GwmCarController
 from opendbc.car.gwm.carstate import CarState as GwmCarState
 from openpilot.selfdrive.car.gwm_lat_state import A_RX_OBEYING, GwmLatTracker, lat_block_reason
@@ -154,7 +155,7 @@ class Car:
     self.params.put("CarParamsCache", cp_bytes)
     self.params.put("CarParamsPersistent", cp_bytes)
 
-    self.v_cruise_helper = VCruiseHelper(self.CP)
+    self.v_cruise_helper = v_cruise_helper(self.CP)
 
     # H6 MK4 (MADS-lite, pcmCruise=False): gwmLatState only exists there, so do not claim the socket
     # elsewhere (services.py rate)

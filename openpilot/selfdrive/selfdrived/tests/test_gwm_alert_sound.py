@@ -1,12 +1,12 @@
-import unittest
 from types import SimpleNamespace
 from typing import Any, cast
 
+from openpilot.common.test import OpenpilotTestCase
 from openpilot.cereal import log
 from openpilot.selfdrive.selfdrived.alertmanager import AlertManager
 from openpilot.selfdrive.selfdrived.events import EVENTS, ET, EventName
 from openpilot.selfdrive.selfdrived.gwm_alert_sound import gwm_alert_sound
-from openpilot.selfdrive.selfdrived.mads_h6 import H6Mads
+from openpilot.selfdrive.selfdrived.mads_h6 import MadsSelfdrived
 from openpilot.selfdrive.selfdrived.selfdrived import SelfdriveD
 
 AudibleAlert = log.SelfdriveState.AudibleAlert
@@ -17,7 +17,7 @@ def _sd(h6_mk4=True, brand="gwm"):
   sd = SelfdriveD.__new__(SelfdriveD)
   sd.CP = SimpleNamespace(brand=brand)
   sd.AM = AlertManager()
-  sd.mads = H6Mads() if h6_mk4 else None
+  sd.mads = MadsSelfdrived(pm=SimpleNamespace(send=lambda *_: None)) if h6_mk4 else None
   return sd
 
 
@@ -37,7 +37,7 @@ def _dm_sm(lockout=False, until_restart=False):
   return {'driverMonitoringState': dm}
 
 
-class TestGwmAlertSound(unittest.TestCase):
+class TestGwmAlertSound(OpenpilotTestCase):
   def test_driver_monitoring_is_never_silent(self):
     # Astra review: v1.0's always-on DM (sleep warning, lockouts) keeps its sounds under the H6 policy
     for sm in (_dm_sm(), _dm_sm(lockout=True), _dm_sm(lockout=True, until_restart=True)):
@@ -100,7 +100,3 @@ class TestGwmAlertSound(unittest.TestCase):
     assert gwm_alert_sound("buttonEnable/enable", AudibleAlert.engage) == AudibleAlert.none
     assert gwm_alert_sound("buttonEnable/noEntry", AudibleAlert.refuse) == AudibleAlert.refuse
     assert gwm_alert_sound("buttonEnableX/enable", AudibleAlert.engage) == AudibleAlert.engage
-
-
-if __name__ == '__main__':
-  unittest.main()

@@ -1,8 +1,8 @@
-import unittest
 from types import SimpleNamespace
 from typing import Any, cast
 
 from opendbc.car.structs import car
+from openpilot.common.test import OpenpilotTestCase
 from openpilot.selfdrive.car.card import Car
 from openpilot.selfdrive.car.gwm_lat_state import GwmLatTracker
 
@@ -31,7 +31,7 @@ def _cs_cc(enabled=True, lat_active=True):
   return CS, CC
 
 
-class TestCardGwmLatState(unittest.TestCase):
+class TestCardGwmLatState(OpenpilotTestCase):
   def test_publishes_reason_and_angle_error(self):
     c = _car({"A_RX_STEER_REQUESTED": 2})
     CS, CC = _cs_cc()
@@ -77,7 +77,3 @@ class TestCardGwmLatState(unittest.TestCase):
     CI.CC.lat_latch.return_wait = True
     c.publish_gwm_lat_state(*_cs_cc())
     assert str(c.gwm_pm.sent[-1][1].gwmLatState.reason) == "wheelReturning"
-
-
-if __name__ == '__main__':
-  unittest.main()
