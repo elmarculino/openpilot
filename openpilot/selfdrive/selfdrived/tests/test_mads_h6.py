@@ -27,7 +27,7 @@ def _both(m):
 
 
 def _lat_only(m):
-  """Engage steering only with a gentle DOWN."""
+  """Engage steering only: carstate's lkas button (a detent with the brake down)."""
   m.update(engaged=False, user_brake=False, lkas_tap=True, acc_enable=False)
   assert not m.long_enabled
 
@@ -116,11 +116,11 @@ class TestMadsSelfdrived(OpenpilotTestCase):
 
 class TestMadsH6(OpenpilotTestCase):
   def test_dm_lockout_refuses_a_stalk_engage(self):
-    # Astra review: MADS raises buttonEnable itself (gentle DOWN or detent); v1.0's always-on DM lockout is a
-    # NO_ENTRY in the same frame, so the state machine stays disabled whichever gesture asked
-    for gentle in (True, False):
+    # Astra review: MADS raises buttonEnable itself (lkas or setCruise); v1.0's always-on DM lockout is a
+    # NO_ENTRY in the same frame, so the state machine stays disabled whichever button asked
+    for lkas in (True, False):
       mads = H6Mads()
-      want_enable, _ = mads.update(engaged=False, user_brake=False, lkas_tap=gentle, acc_enable=not gentle, brake_held=False)
+      want_enable, _ = mads.update(engaged=False, user_brake=False, lkas_tap=lkas, acc_enable=not lkas, brake_held=False)
       self.assertTrue(want_enable)
       events = Events()
       events.add(EventName.buttonEnable)
@@ -130,7 +130,7 @@ class TestMadsH6(OpenpilotTestCase):
       self.assertEqual(log.SelfdriveState.OpenpilotState.disabled, sm.state)
       self.assertFalse(enabled or active)
 
-  def test_gentle_from_off_is_lat_only(self):
+  def test_lkas_from_off_is_lat_only(self):
     m = H6Mads()
     want_enable, override = m.update(engaged=False, user_brake=False, lkas_tap=True, acc_enable=False)
     assert want_enable
@@ -140,8 +140,8 @@ class TestMadsH6(OpenpilotTestCase):
     assert not want_enable
     assert override
 
-  def test_gentle_from_lat_only_keeps_steering(self):
-    # rule 3: gentle DOWN never disengages; from lat-only it is a no-op
+  def test_lkas_from_lat_only_keeps_steering(self):
+    # rule 3: lkas never disengages; from lat-only it is a no-op
     m = H6Mads()
     _lat_only(m)
     want_enable, override = m.update(engaged=True, user_brake=False, lkas_tap=True, acc_enable=False)
@@ -149,7 +149,7 @@ class TestMadsH6(OpenpilotTestCase):
     assert override
     assert not m.long_enabled
 
-  def test_gentle_from_both_drops_acc(self):
+  def test_lkas_from_both_drops_acc(self):
     m = H6Mads()
     _both(m)
     want_enable, override = m.update(engaged=True, user_brake=False, lkas_tap=True, acc_enable=False)
@@ -157,7 +157,7 @@ class TestMadsH6(OpenpilotTestCase):
     assert not m.long_enabled
     assert override
 
-  def test_repeated_gentle_never_turns_off(self):
+  def test_repeated_lkas_never_turns_off(self):
     # the old toggle took 1, 2 or 3 presses to turn off depending on a hidden brake latch
     for brake_first in (False, True):
       m = H6Mads()
@@ -171,7 +171,7 @@ class TestMadsH6(OpenpilotTestCase):
         assert override
         assert not m.long_enabled
 
-  def test_gentle_under_brake_keeps_steering(self):
+  def test_lkas_under_brake_keeps_steering(self):
     for lkas_same_cycle in (True, False):
       m = H6Mads()
       _both(m)
@@ -341,11 +341,19 @@ class TestMadsH6(OpenpilotTestCase):
     assert override
     assert m.override_source == OVERRIDE_BRAKE
 
-  def test_gentle_gesture_reports_lateral_only(self):
+  def test_lkas_with_the_pedal_up_reports_lateral_only(self):
+    # the brake was down in the detent's step (carstate) but is up by now: the gesture is the cause
     m = H6Mads()
     _, override = m.update(engaged=False, user_brake=False, lkas_tap=True, acc_enable=False)
     assert override
     assert m.override_source == OVERRIDE_LATERAL_ONLY
+
+  def test_lkas_with_the_pedal_held_reports_brake(self):
+    # council round 4: a detent with the brake held at a stop is no `user_brake` event, but the pedal is the cause
+    m = H6Mads()
+    _, override = m.update(engaged=False, user_brake=False, lkas_tap=True, acc_enable=False, brake_held=True)
+    assert override
+    assert m.override_source == OVERRIDE_BRAKE
 
   def test_dropping_acc_from_both_reports_lateral_only(self):
     m = H6Mads()
@@ -363,7 +371,7 @@ class TestMadsH6(OpenpilotTestCase):
     assert not override
     assert m.override_source == OVERRIDE_NONE
 
-  def test_override_source_survives_gentle_from_lat_only(self):
+  def test_override_source_survives_lkas_from_lat_only(self):
     m = H6Mads()
     _lat_only(m)
     _, override = m.update(engaged=True, user_brake=False, lkas_tap=True, acc_enable=False)
@@ -396,8 +404,8 @@ class TestMadsH6(OpenpilotTestCase):
       assert str(ms.overrideSource) == "brake"
       assert ms.mismatchFrames == MISMATCH_FRAMES
 
-  def test_gentle_after_brake_released_reports_the_gesture(self):
-    # lat-only after a brake, pedal up, then gentle DOWN: the brake is no longer the cause
+  def test_lkas_after_brake_released_reports_the_gesture(self):
+    # lat-only after a brake, pedal up, then lkas: the brake is no longer the cause
     m = H6Mads()
     _both(m)
     m.update(engaged=True, user_brake=True, lkas_tap=False, acc_enable=False)

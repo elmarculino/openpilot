@@ -10,7 +10,7 @@ from openpilot.selfdrive.car.tests.gwm_cruise_sim import ButtonType, CardSim, ma
 
 
 def _lat_only_then_detent(sim, lag=2, lat_kph=30):
-  # gentle DOWN at lat_kph: enabled rises, longActive stays false
+  # a detent with the brake down (lkas) at lat_kph: enabled rises, longActive stays false
   sim.step(lat_kph, False, False)
   assert sim.step(lat_kph, True, False) == lat_kph
   # driver accelerates by foot to 100 km/h, steering only
@@ -69,7 +69,7 @@ class TestCruiseMads(OpenpilotTestCase):
     sim.step(30, True, False)
     sim.step(60, True, False, [(ButtonType.setCruise, True)])
     sim.step(70, False, False)
-    assert sim.step(70, True, False) == 70  # gentle DOWN again: enabled edge -> init 70
+    assert sim.step(70, True, False) == 70  # steering only again (lkas): enabled edge -> init 70
     for _ in range(20):
       sim.step(90, True, False)
     # a longActive edge with no press of its own must not be credited to the stale one

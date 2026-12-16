@@ -25,6 +25,7 @@ from openpilot.selfdrive.car.gwm_cruise import v_cruise_helper
 from opendbc.car.gwm.carcontroller import CarController as GwmCarController
 from opendbc.car.gwm.carstate import CarState as GwmCarState
 from openpilot.selfdrive.car.gwm_lat_state import A_RX_OBEYING, GwmLatTracker, lat_block_reason
+from openpilot.selfdrive.selfdrived.mads_h6 import uses_h6_mads
 
 REPLAY = "REPLAY" in os.environ
 
@@ -160,7 +161,7 @@ class Car:
     # H6 MK4 (MADS-lite, pcmCruise=False): gwmLatState only exists there, so do not claim the socket
     # elsewhere (services.py rate)
     self.gwm_lat = GwmLatTracker()
-    self.gwm_pm = messaging.PubMaster(['gwmLatState']) if self.CP.brand == 'gwm' and not self.CP.pcmCruise else None
+    self.gwm_pm = messaging.PubMaster(['gwmLatState']) if uses_h6_mads(self.CP) else None
 
     self.is_metric = self.params.get_bool("IsMetric")
     self.initial_cruise_speed = self.params.get("InitialCruiseSpeedKph", return_default=True)

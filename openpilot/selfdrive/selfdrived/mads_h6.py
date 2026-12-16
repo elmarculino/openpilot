@@ -99,12 +99,12 @@ class H6Mads:
       self.override_source = OVERRIDE_BRAKE
 
     if lkas_tap:
-      # steering only, from any state: engages lat-only when off, drops ACC when both are on,
-      # and is a no-op when already lat-only
+      # the detent with the brake down, steering only, from any state: engages lat-only when off, drops ACC when both
+      # are on, and is a no-op when already lat-only
       want_enable = not engaged
       self.long_enabled = False
-      # with the pedal still down the brake is the honest cause; once it is up, the gesture is
-      self.override_source = OVERRIDE_BRAKE if user_brake else OVERRIDE_LATERAL_ONLY
+      # with the pedal still down (held at a stop too) the brake is the honest cause; once it is up, the gesture is
+      self.override_source = OVERRIDE_BRAKE if (user_brake or brake_held) else OVERRIDE_LATERAL_ONLY
 
     if acc_enable:
       want_enable = True

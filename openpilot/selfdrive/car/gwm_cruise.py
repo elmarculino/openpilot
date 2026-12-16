@@ -3,14 +3,14 @@
 - engage at the current speed with the camera's 30 km/h floor, never InitialCruiseSpeedKph or a stale resume
 - the detent that adds ACC to lat-only steering re-initializes the set speed (MADS-lite has no `enabled` edge there)
 - releasing the gas above the set speed raises it to the release speed, on the camera's 5 km/h grid
-- the set speed survives `cruiseState.available` pulsing off on a cancel
+- the set speed survives `cruiseState.available` going off out of D
 """
 import numpy as np
 
 from opendbc.car.structs import car
 from openpilot.common.constants import CV
 from openpilot.common.realtime import DT_CTRL
-from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET, VCruiseHelper
+from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, VCruiseHelper
 from openpilot.selfdrive.selfdrived.mads_h6 import uses_h6_mads
 
 ButtonType = car.CarState.ButtonEvent.Type
@@ -59,12 +59,10 @@ class GwmVCruiseHelper(VCruiseHelper):
     return (enabled and not enabled_prev) or long_engage
 
   def update_v_cruise(self, CS, enabled, is_metric):
-    last, kph, cluster = self.v_cruise_kph_last, self.v_cruise_kph, self.v_cruise_cluster_kph
+    kph, cluster = self.v_cruise_kph, self.v_cruise_cluster_kph
     super().update_v_cruise(CS, enabled, is_metric)
-    # never remember UNSET as the last set speed: a cancel would poison the next resume with 255
-    if kph == V_CRUISE_UNSET:
-      self.v_cruise_kph_last = last
-    # the cancel pulses `available` off: keep the set speed instead of publishing 255 until the next initialize
+    # `available` follows the gear (carstate): out of D and back (D -> N -> D) keeps the set speed instead of
+    # publishing 255 until the next initialize
     if not CS.cruiseState.available:
       self.v_cruise_kph, self.v_cruise_cluster_kph = kph, cluster
 

@@ -27,7 +27,7 @@ struct MadsState @0xaedffd8f31e7b55d {
   enum OverrideSource {
     none @0;          # not overriding
     brake @1;         # brake or regen dropped ACC, steering kept
-    lateralOnly @2;   # gentle stalk gesture engaged steering only, ACC never armed
+    lateralOnly @2;   # the steering-only gesture (lkas) dropped or never armed ACC, the brake now up
   }
 }
 
