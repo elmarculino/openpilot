@@ -3,7 +3,8 @@
 Driver rules (one gesture, one meaning, no hidden state):
   stalk UP        -> off (both). Handled as buttonCancel outside this helper.
   detent DOWN     -> steering + ACC (engages, or re-arms ACC when steering is already on).
-  gentle DOWN     -> steering only. Drops ACC if it was on. Never disengages.
+  detent + brake  -> steering only (carstate's lkas button). Never disengages. A gentle DOWN short of the detent
+                     is nothing (opendbc mk4_stalk: the detent is the one engage gesture).
   brake / regen   -> drops ACC, keeps steering.
 """
 import openpilot.cereal.messaging as messaging
