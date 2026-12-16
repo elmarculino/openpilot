@@ -28,13 +28,23 @@ CRUISE_INTERVAL_SIGN = {
 
 
 class VCruiseHelper:
+  # fork hooks, overridden by GwmVCruiseHelper (gwm_cruise.py)
+  clip_set_speed_to_v_ego_on_gas = True
+
   def __init__(self, CP):
+    self.v_cruise_min = V_CRUISE_MIN
     self.CP = CP
     self.v_cruise_kph = V_CRUISE_UNSET
     self.v_cruise_cluster_kph = V_CRUISE_UNSET
     self.v_cruise_kph_last = 0
     self.button_timers = {ButtonType.decelCruise: 0, ButtonType.accelCruise: 0}
     self.button_change_states = {btn: {"standstill": False, "enabled": False} for btn in self.button_timers}
+
+  def should_initialize(self, CS, enabled: bool, enabled_prev: bool, long_active: bool, long_active_prev: bool) -> bool:
+    return enabled and not enabled_prev
+
+  def update_gas_set_speed(self, CS, enabled: bool, long_active: bool, long_active_prev: bool) -> None:
+    pass
 
   @property
   def v_cruise_initialized(self):
@@ -73,15 +83,17 @@ class VCruiseHelper:
 
     v_cruise_delta = 1. if is_metric else IMPERIAL_INCREMENT
 
+    long_released = set()
     for b in CS.buttonEvents:
       if b.type.raw in self.button_timers and not b.pressed:
         if self.button_timers[b.type.raw] > CRUISE_LONG_PRESS:
-          return  # end long press
+          long_released.add(b.type.raw)  # end long press; the other button may still be due this frame
+          continue
         button_type = b.type.raw
         break
-    else:
+    if button_type is None:
       for k, timer in self.button_timers.items():
-        if timer and timer % CRUISE_LONG_PRESS == 0:
+        if k not in long_released and timer and timer % CRUISE_LONG_PRESS == 0:
           button_type = k
           long_press = True
           break
@@ -105,10 +117,10 @@ class VCruiseHelper:
       self.v_cruise_kph += v_cruise_delta * CRUISE_INTERVAL_SIGN[button_type]
 
     # If set is pressed while overriding, clip cruise speed to minimum of vEgo
-    if CS.gasPressed and button_type in (ButtonType.decelCruise, ButtonType.setCruise):
+    if CS.gasPressed and button_type in (ButtonType.decelCruise, ButtonType.setCruise) and self.clip_set_speed_to_v_ego_on_gas:
       self.v_cruise_kph = max(self.v_cruise_kph, CS.vEgo * CV.MS_TO_KPH)
 
-    self.v_cruise_kph = np.clip(round(self.v_cruise_kph, 1), V_CRUISE_MIN, V_CRUISE_MAX)
+    self.v_cruise_kph = np.clip(round(self.v_cruise_kph, 1), self.v_cruise_min, V_CRUISE_MAX)
 
   def update_button_timers(self, CS, enabled):
     # increment timer for buttons still pressed

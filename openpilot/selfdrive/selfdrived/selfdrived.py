@@ -22,6 +22,8 @@ from openpilot.selfdrive.selfdrived.events import Events, ET
 from openpilot.selfdrive.selfdrived.helpers import ExcessiveActuationCheck
 from openpilot.selfdrive.selfdrived.state import StateMachine
 from openpilot.selfdrive.selfdrived.alertmanager import AlertManager, set_offroad_alert
+from openpilot.selfdrive.selfdrived.mads_h6 import MadsSelfdrived, uses_h6_mads
+from openpilot.selfdrive.selfdrived.gwm_alert_sound import gwm_alert_sound
 
 from openpilot.common.version import get_build_metadata
 from openpilot.common.hardware import HARDWARE
@@ -133,6 +135,7 @@ class SelfdriveD:
     self.dm_uncertain_alerted = False
     self.state_machine = StateMachine()
     self.rk = Ratekeeper(100, print_delay_threshold=None)
+    self.mads = MadsSelfdrived() if uses_h6_mads(self.CP) else None
 
     # Determine startup event
     self.startup_event = EventName.startup if build_metadata.openpilot.comma_remote and build_metadata.tested_channel else EventName.startupMaster
@@ -253,10 +256,14 @@ class SelfdriveD:
           # body always wants to enable
           self.events.add(EventName.pcmEnable)
 
-      # Disable on rising edge of accelerator or brake. Also disable on brake when speed > 0
-      if (CS.gasPressed and not self.CS_prev.gasPressed and self.disengage_on_accelerator) or \
-        (CS.brakePressed and (not self.CS_prev.brakePressed or not CS.standstill)) or \
-        (CS.regenBraking and (not self.CS_prev.regenBraking or not CS.standstill)):
+      # Disable on rising edge of accelerator or brake. Also disable on brake when speed > 0.
+      # H6 MK4: brake/regen cancel ACC only (MADS). Stalk UP still drops both.
+      user_brake = (CS.brakePressed and (not self.CS_prev.brakePressed or not CS.standstill)) or \
+                   (CS.regenBraking and (not self.CS_prev.regenBraking or not CS.standstill))
+      user_gas = CS.gasPressed and not self.CS_prev.gasPressed and self.disengage_on_accelerator
+      if self.mads is not None:
+        self.mads.add_events(self.events, CS, self.sm['pandaStates'], self.enabled, user_gas, user_brake)
+      elif user_gas or user_brake:
         self.events.add(EventName.pedalPressed)
 
       # Audible alert when stock cruise was already on at startup, since openpilot will cancel it
@@ -534,6 +541,12 @@ class SelfdriveD:
     self.AM.add_many(self.sm.frame, alerts)
     self.AM.process_alerts(self.sm.frame, clear_event_types)
 
+  def alert_sound(self):
+    alert = self.AM.current_alert
+    if self.mads is None:  # H6 MK4 only
+      return alert.audible_alert
+    return gwm_alert_sound(alert.alert_type, alert.audible_alert)
+
   def publish_selfdriveState(self, CS):
     # selfdriveState
     ss_msg = messaging.new_message('selfdriveState')
@@ -550,7 +563,7 @@ class SelfdriveD:
     ss.alertSize = self.AM.current_alert.alert_size
     ss.alertStatus = self.AM.current_alert.alert_status
     ss.alertType = self.AM.current_alert.alert_type
-    ss.alertSound = self.AM.current_alert.audible_alert
+    ss.alertSound = self.alert_sound()
     ss.alertHudVisual = self.AM.current_alert.visual_alert
 
     self.pm.send('selfdriveState', ss_msg)
@@ -571,6 +584,9 @@ class SelfdriveD:
     self.update_alerts(CS)
 
     self.publish_selfdriveState(CS)
+
+    if self.mads is not None:
+      self.mads.end_frame(self.enabled)
 
     self.CS_prev = CS
 
