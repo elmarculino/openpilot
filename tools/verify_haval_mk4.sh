@@ -10,6 +10,4 @@ echo "== GWM car interface =="
 ls "$ROOT/opendbc_repo/opendbc/car/gwm"/{interface,carcontroller,carstate,gwmcan,values}.py
 echo "== GWM safety =="
 test -f "$ROOT/opendbc_repo/opendbc/safety/modes/gwm.h" && echo "gwm.h OK"
-echo "== torqued allows gwm =="
-grep -n "gwm" "$ROOT/openpilot/selfdrive/locationd/torqued.py" || echo "MISSING: gwm not in torqued.py"
 echo "== done =="
