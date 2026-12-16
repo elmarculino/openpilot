@@ -6,6 +6,7 @@ from opendbc.car.interfaces import MAX_CTRL_SPEED
 from opendbc.car.toyota.values import ToyotaFlags
 
 from openpilot.selfdrive.selfdrived.events import Events
+from openpilot.selfdrive.selfdrived.mads_h6 import uses_h6_mads
 
 ButtonType = structs.CarState.ButtonEvent.Type
 GearShifter = structs.CarState.GearShifter
@@ -140,7 +141,11 @@ class CarEvents:
     if CS.steeringDisengage and not CS_prev.steeringDisengage:
       events.add(EventName.steerDisengage)
     if CS.brakePressed and CS.standstill:
-      events.add(EventName.preEnableStandstill)
+      # H6 MK4 MADS: allow lat engage with foot on the brake (standstill / speed bump).
+      # ACC stays off: H6Mads.update never arms it with the pedal down (brake_held), and the panda
+      # blocks active longitudinal from a brake until the next detent.
+      if not uses_h6_mads(self.CP):
+        events.add(EventName.preEnableStandstill)
     if CS.gasPressed:
       events.add(EventName.gasPressedOverride)
     if CS.vehicleSensorsInvalid:
@@ -149,7 +154,10 @@ class CarEvents:
       events.add(EventName.invalidLkasSetting)
     if CS.lowSpeedAlert:
       events.add(EventName.belowSteerSpeed)
-    if CS.buttonEnable:
+    # MADS-lite raises buttonEnable itself (H6Mads.update: detent and gentle DOWN), and has to --
+    # it decides whether a brake in the same cycle turns the enable into lat-only. Adding it here too
+    # only duplicated the event.
+    if CS.buttonEnable and not uses_h6_mads(self.CP):
       events.add(EventName.buttonEnable)
 
     # Handle cancel button presses

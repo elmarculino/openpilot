@@ -95,6 +95,11 @@ _services: dict[str, tuple] = {
   "livestreamNarrowRoadEncodeData": (False, 20., None, QueueSize.MEDIUM),
   "livestreamCabinEncodeData": (False, 20., None, QueueSize.MEDIUM),
   "customReservedRawData0": (True, 0.),
+
+  # fork debug (opendbc/car/gwm/README.md items 7 and 8), on the reserved custom.capnp slots.
+  # Same rate as their publisher's own message so the two stay frame-aligned in a route.
+  "madsState": (True, 100., 10),   # selfdrived, alongside selfdriveState
+  "gwmLatState": (True, 100., 10), # card, alongside carState (H6 MK4 only)
 }
 SERVICE_LIST = {name: Service(*vals) for
                 idx, (name, vals) in enumerate(_services.items())}

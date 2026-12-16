@@ -2,6 +2,7 @@
 import os
 import time
 import threading
+from typing import cast
 
 import openpilot.cereal.messaging as messaging
 
@@ -20,6 +21,9 @@ from opendbc.car.car_helpers import get_car, interfaces
 from opendbc.car.interfaces import CarInterfaceBase, RadarInterfaceBase
 from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
 from openpilot.selfdrive.car.cruise import VCruiseHelper
+from opendbc.car.gwm.carcontroller import CarController as GwmCarController
+from opendbc.car.gwm.carstate import CarState as GwmCarState
+from openpilot.selfdrive.car.gwm_lat_state import A_RX_OBEYING, GwmLatTracker, lat_block_reason
 
 REPLAY = "REPLAY" in os.environ
 
@@ -152,6 +156,11 @@ class Car:
 
     self.v_cruise_helper = VCruiseHelper(self.CP)
 
+    # H6 MK4 (MADS-lite, pcmCruise=False): gwmLatState only exists there, so do not claim the socket
+    # elsewhere (services.py rate)
+    self.gwm_lat = GwmLatTracker()
+    self.gwm_pm = messaging.PubMaster(['gwmLatState']) if self.CP.brand == 'gwm' and not self.CP.pcmCruise else None
+
     self.is_metric = self.params.get_bool("IsMetric")
     self.initial_cruise_speed = self.params.get("InitialCruiseSpeedKph", return_default=True)
 
@@ -181,8 +190,10 @@ class Car:
     if can_rcv_valid and REPLAY:
       self.can_log_mono_time = messaging.log_from_bytes(can_strs[0]).logMonoTime
 
-    self.v_cruise_helper.update_v_cruise(CS, self.sm['carControl'].enabled, self.is_metric)
-    if self.sm['carControl'].enabled and not self.CC_prev.enabled:
+    CC = self.sm['carControl']
+    self.v_cruise_helper.update_v_cruise(CS, CC.enabled, self.is_metric)
+    self.v_cruise_helper.update_gas_set_speed(CS, CC.enabled, CC.longActive, self.CC_prev.longActive)
+    if self.v_cruise_helper.should_initialize(CS, CC.enabled, self.CC_prev.enabled, CC.longActive, self.CC_prev.longActive):
       # Use CarState w/ buttons from the step selfdrived enables on
       self.v_cruise_helper.initialize_v_cruise(self.CS_prev, self.initial_cruise_speed)
 
@@ -238,8 +249,32 @@ class Car:
       now_nanos = self.can_log_mono_time if REPLAY else int(time.monotonic() * 1e9)
       self.last_actuators_output, can_sends = self.CI.apply(CC, now_nanos)
       self.pm.send('sendcan', can_list_to_can_capnp(can_sends, msgtype='sendcan', valid=CS.canValid))
+      self.publish_gwm_lat_state(CS, CC)
 
       self.CC_prev = CC
+
+  def publish_gwm_lat_state(self, CS: car.CarState, CC: car.CarControl):
+    # H6 MK4 only: the override latch lives on the carcontroller, A_RX on the carstate
+    # log only, in the actuation loop: it must never take card (and carState) down with it
+    if self.gwm_pm is None:
+      return
+    try:
+      gwm_cs, gwm_cc = cast(GwmCarState, self.CI.CS), cast(GwmCarController, self.CI.CC)  # gwm_pm is set on the MK4 only
+      a_rx = int(gwm_cs.eps_stock_values.get("A_RX_STEER_REQUESTED", A_RX_OBEYING))  # {} before the first update
+      self.gwm_lat.update(lat_block_reason(enabled=CC.enabled, lat_active=CC.latActive, standstill=CS.standstill,
+                                           override_active=gwm_cc.override_active, a_rx=a_rx,
+                                           return_wait=gwm_cc.return_wait))
+      msg = messaging.new_message('gwmLatState')
+      msg.valid = True
+      gs = msg.gwmLatState
+      gs.reason = self.gwm_lat.reason
+      gs.frames = min(self.gwm_lat.frames, 0xFFFF)
+      gs.aRx = max(0, min(a_rx, 0xFF))
+      gs.driverTorque = float(CS.steeringTorque)
+      gs.angleErrorDeg = float(CC.actuators.steeringAngleDeg - CS.steeringAngleDeg)
+      self.gwm_pm.send('gwmLatState', msg)
+    except Exception:
+      cloudlog.exception("card: gwmLatState publish failed")
 
   def step(self):
     CS, RD = self.state_update()
